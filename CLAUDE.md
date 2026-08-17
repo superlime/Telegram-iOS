@@ -7,7 +7,7 @@ are read; "Subsystem guides" below lists them. **Put a new subsystem's notes the
 
 ## Build
 
-The app is built using Bazel via the `Make.py` wrapper. There is no selective per-module build — the only supported invocation builds the full `Telegram/Telegram` target.
+The app is built using Bazel via the `Make.py` wrapper. There is no selective per-module build — the only supported invocation builds the full `Telegram/Swiftgram` target, producing `bazel-bin/Telegram/Swiftgram.ipa`.
 
 **Command:**
 
@@ -15,22 +15,34 @@ The app is built using Bazel via the `Make.py` wrapper. There is no selective pe
 python3 build-system/Make/Make.py --overrideXcodeVersion \
  --cacheDir ~/telegram-bazel-cache \
  build \
- --configurationPath build-system/appstore-configuration.json \
- --gitCodesigningRepository git@gitlab.com:peter-iakovlev/fastlanematch.git \
- --gitCodesigningType development --gitCodesigningUseCurrent --buildNumber=1 --configuration=debug_sim_arm64
+ --configurationPath build-system/local-development-configuration.json \
+ --codesigningInformationPath build-system/fake-codesigning \
+ --buildNumber=1 --configuration=debug_sim_arm64
 ```
 
-Add `--continueOnError` after `build` (forwards to bazel's `--keep_going`) when verifying changes that may surface errors in many files at once — it lets the full set of errors land in one pass instead of stopping at the first failing target.
+**Codesigning is directory-based on this machine, not git-based.** The
+`--gitCodesigningRepository` form documented previously does not work here: there
+is no `~/.zshrc` and `TELEGRAM_CODESIGNING_GIT_PASSWORD` is not set in any shell
+init file, so the fetch fails. Real profiles are committed instead:
 
-The build needs `TELEGRAM_CODESIGNING_GIT_PASSWORD` in the environment. It is set in `~/.zshrc` but Claude Code's bash tool does NOT source shell config by default. Prefix build commands with `source ~/.zshrc 2>/dev/null;` to pick it up.
+| Path | Profiles | Use |
+| --- | --- | --- |
+| `build-system/fake-codesigning` | 9 × App Store distribution | simulator builds, TestFlight |
+| `build-system/fake-codesigning-dev` | 9 × development (device-scoped) | direct install on a tethered device |
+
+Bazel is not on `PATH`; Make.py drives `build-input/bazel-8.4.2-darwin-arm64`.
+Warm-cache timings: simulator ~10 min, `debug_arm64` ~10 min the first time then
+~15s, `release_arm64` ~18 min.
+
+Add `--continueOnError` after `build` (forwards to bazel's `--keep_going`) when verifying changes that may surface errors in many files at once — it lets the full set of errors land in one pass instead of stopping at the first failing target.
 
 **Running tests.** `Make.py test` runs Bazel test targets (same config + codesigning as `build`, forced `debug_sim_arm64`). It accepts `--target <label>` (default `Tests/AllTests`) so a single `ios_unit_test` can run in isolation, e.g.:
 
 ```sh
-source ~/.zshrc 2>/dev/null; python3 build-system/Make/Make.py --overrideXcodeVersion --cacheDir ~/telegram-bazel-cache \
- test --configurationPath build-system/appstore-configuration.json \
- --gitCodesigningRepository git@gitlab.com:peter-iakovlev/fastlanematch.git \
- --gitCodesigningType development --gitCodesigningUseCurrent --target //submodules/TextFormat:TextFormatTests
+python3 build-system/Make/Make.py --overrideXcodeVersion --cacheDir ~/telegram-bazel-cache \
+ test --configurationPath build-system/local-development-configuration.json \
+ --codesigningInformationPath build-system/fake-codesigning \
+ --target //submodules/TextFormat:TextFormatTests
 ```
 
 An `ios_unit_test` here needs an `ios_test_runner` pinned to a real device/OS (e.g. `iPhone 17` / `26.5`) — the default runner picks an invalid device and the test process exits 15. **Run targets via `--target`, not the default suite:** `Tests/AllTests` references a dangling `//submodules/TgVoipWebrtc:TgCallsTests`, so the default fails to build until that suite is repaired.
@@ -105,7 +117,7 @@ SRC="$STAGE/Payload/Telegram.app"
 DEST="$(xcrun simctl get_app_container "$K3" "$BUNDLE" app)"   # installed bundle path
 # GUARD before the destructive rm: never rm the installed app unless SRC actually resolved,
 # or a failed cp leaves the sim with NO app installed (relaunch then fails).
-[ -x "$SRC/Telegram" ] || { echo "no fresh bundle at SRC=$SRC — aborting"; exit 1; }
+[ -x "$SRC/Swiftgram" ] || { echo "no fresh bundle at SRC=$SRC — aborting"; exit 1; }
 xcrun simctl terminate "$K3" "$BUNDLE" 2>/dev/null            # terminate before replacing the running binary
 rm -rf "$DEST" && cp -Rp "$SRC" "$DEST"                        # replace bundle in place; data container untouched
 rm -rf "$STAGE"   # every staging left behind keeps ~580 MB in $TMPDIR

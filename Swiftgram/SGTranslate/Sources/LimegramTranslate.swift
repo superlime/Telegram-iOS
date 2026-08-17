@@ -1,0 +1,119 @@
+import SGAzureTranslate
+import SGGTranslate
+import SGSimpleSettings
+
+import Postbox
+import SwiftSignalKit
+
+// MARK: Limegram
+// Limegram's own translation backends. Each function returns nil when the selected backend is
+// not one of these (or is not configured), so the Swiftgram dispatch in SGTranslate.swift
+// carries on with its own backends.
+
+func lgWrappedTranslateSingle(
+    text: String,
+    toLang: String
+) -> Signal<(String, [MessageTextEntity])?, TranslationError>? {
+    if SGSimpleSettings.shared.translationBackend == SGSimpleSettings.TranslationBackend.azure.rawValue, isAzureTranslateConfigured {
+        let azureSignal: Signal<(String, [MessageTextEntity])?, TranslationError> = azureTranslate(text, toLang)
+            |> map { translated -> (String, [MessageTextEntity])? in
+                return (translated, [])
+            }
+            |> mapError { _ -> TranslationError in
+                return .generic
+            }
+        return azureSignal
+            |> `catch` { originalError -> Signal<(String, [MessageTextEntity])?, TranslationError> in
+                return gtranslate(text, toLang)
+                    |> map { translated -> (String, [MessageTextEntity])? in
+                        return (translated, [])
+                    }
+                    |> mapError { _ -> TranslationError in
+                        return originalError
+                    }
+            }
+    }
+
+    return nil
+}
+
+func lgWrappedTranslateMultiple(
+    texts: [(String, [MessageTextEntity])],
+    toLang: String
+) -> Signal<[(String, [MessageTextEntity])], TranslationError>? {
+    if SGSimpleSettings.shared.translationBackend == SGSimpleSettings.TranslationBackend.azure.rawValue, isAzureTranslateConfigured {
+        let azureSignal: Signal<[(String, [MessageTextEntity])], TranslationError> = azureTranslateBatch(texts.map({ $0.0 }), toLang)
+            |> map { translatedTexts -> [(String, [MessageTextEntity])] in
+                return translatedTexts.map({ ($0, []) })
+            }
+            |> mapError { _ -> TranslationError in
+                return .generic
+            }
+        return azureSignal
+            |> `catch` { originalError -> Signal<[(String, [MessageTextEntity])], TranslationError> in
+                let translatedSignals: [Signal<(String, [MessageTextEntity]), TranslationError>] = texts.map { (text, _) in
+                    gtranslate(text, toLang)
+                        |> map { translated -> (String, [MessageTextEntity]) in
+                            return (translated, [])
+                        }
+                        |> mapError { _ -> TranslationError in
+                            return originalError
+                        }
+                }
+                return combineLatest(translatedSignals)
+            }
+    }
+
+    return nil
+}
+
+func lgTranslateViaText(_ text: String, _ toLang: String) -> Signal<String, TranslateFetchError>? {
+    if SGSimpleSettings.shared.translationBackend == SGSimpleSettings.TranslationBackend.azure.rawValue, isAzureTranslateConfigured {
+        return azureTranslate(text, toLang)
+            |> mapError { _ -> TranslateFetchError in
+                return .network
+            }
+            |> `catch` { _ -> Signal<String, TranslateFetchError> in
+                return gtranslate(text, toLang)
+            }
+    }
+    return nil
+}
+
+// Limegram's version of the per-message "via text" translation, used instead of Swiftgram's
+// (same name, different labels, in SGTranslate.swift) when a Limegram backend is selected.
+func _internal_translateMessagesViaText(account: Account, messagesDict: [EngineMessage.Id: String], fromLang: String?, toLang: String, enableLocalIfPossible: Bool, generateEntitiesFunction: @escaping (String) -> [MessageTextEntity]) -> Signal<Never, TranslationError> {
+    var listOfSignals: [Signal<Void, TranslationError>] = []
+    for (messageId, text) in messagesDict {
+        listOfSignals.append(
+            //                _internal_translate(network: account.network, text: text, toLang: toLang)
+            //                |> mapToSignal { result -> Signal<Void, TranslationError> in
+            //                guard let translatedText = result else {
+            //                    return .complete()
+            //                }
+            sgTranslateViaText(text, toLang)
+            |> mapError { _ -> TranslationError in
+                return .generic
+            }
+            |> mapToSignal { translatedText -> Signal<Void, TranslationError> in
+//                guard case let .result(translatedText) = result else {
+//                    return .complete()
+//                }
+                return account.postbox.transaction { transaction in
+                    transaction.updateMessage(messageId, update: { currentMessage in
+                        let updatedAttribute: TranslationMessageAttribute = TranslationMessageAttribute(text: translatedText, entities: generateEntitiesFunction(translatedText), toLang: toLang)
+                        let storeForwardInfo = currentMessage.forwardInfo.flatMap(StoreMessageForwardInfo.init)
+                        var attributes = currentMessage.attributes.filter { !($0 is TranslationMessageAttribute) }
+
+                        attributes.append(updatedAttribute)
+
+                        return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: currentMessage.tags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: storeForwardInfo, authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
+                    })
+                }
+                |> castError(TranslationError.self)
+//                |> castError(TranslateFetchError.self)
+            }
+        )
+    }
+    return combineLatest(listOfSignals) |> ignoreValues
+}

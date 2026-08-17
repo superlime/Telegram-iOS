@@ -4637,6 +4637,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                             useSystemTranslation = false
                         case .default:
                             break
+                        // MARK: Limegram
+                        default:
+                            useSystemTranslation = false
                         }
                         //
                         

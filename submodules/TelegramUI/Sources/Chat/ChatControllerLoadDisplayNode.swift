@@ -4649,6 +4649,9 @@ extension ChatControllerImpl {
                 useSystemTranslation = false
             case .default:
                 break
+            // MARK: Limegram
+            default:
+                useSystemTranslation = false
             }
             //
 

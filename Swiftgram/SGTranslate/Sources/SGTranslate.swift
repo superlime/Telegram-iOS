@@ -77,11 +77,8 @@ func sgGTranslate(text: String, fromLang: String? = nil, toLang: String) -> Sign
     }
 }
 
-func sgWrappedTranslateSingle(text: String, toLang: String, `default`: Signal<(String, [MessageTextEntity])?, TranslationError>) -> Signal<(String, [MessageTextEntity])?, TranslationError> {
-    // MARK: Limegram
-    if let signal = lgWrappedTranslateSingle(text: text, toLang: toLang) {
-        return signal
-    }
+// MARK: Limegram: renamed from sgWrappedTranslateSingle, which now lives in LimegramTranslate.swift
+func sgSwiftgramWrappedTranslateSingle(text: String, toLang: String, `default`: Signal<(String, [MessageTextEntity])?, TranslationError>) -> Signal<(String, [MessageTextEntity])?, TranslationError> {
     let backend = SGSimpleSettings.shared.translationBackendEnum
     switch backend {
     case .gtranslate:
@@ -131,11 +128,8 @@ func sgGTranslate(texts: [(String, [MessageTextEntity])], toLang: String) -> Sig
     })
 }
 
-func sgWrappedTranslateMultiple(texts: [(String, [MessageTextEntity])], toLang: String, `default`: Signal<[(String, [MessageTextEntity])], TranslationError>) -> Signal<[(String, [MessageTextEntity])], TranslationError> {
-    // MARK: Limegram
-    if let signal = lgWrappedTranslateMultiple(texts: texts, toLang: toLang) {
-        return signal
-    }
+// MARK: Limegram: renamed from sgWrappedTranslateMultiple, which now lives in LimegramTranslate.swift
+func sgSwiftgramWrappedTranslateMultiple(texts: [(String, [MessageTextEntity])], toLang: String, `default`: Signal<[(String, [MessageTextEntity])], TranslationError>) -> Signal<[(String, [MessageTextEntity])], TranslationError> {
     let backend = SGSimpleSettings.shared.translationBackendEnum
     switch backend {
     case .gtranslate:
@@ -225,8 +219,8 @@ func sgTranslateRawText(account: Account, text: String, fromLang: String?, toLan
         return sgGTranslate(text: text, fromLang: fromLang, toLang: toLang)
     }
     // MARK: Limegram
-    if let signal = lgTranslateViaText(text, toLang) {
-        return signal
+    if lgIsLimegramTranslationBackendSelected() {
+        return lgTranslateViaText(text, toLang)
         |> map { translatedText -> (String, [MessageTextEntity])? in
             return (translatedText, [])
         }

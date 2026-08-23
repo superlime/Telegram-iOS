@@ -2,6 +2,7 @@ import SGAzureTranslate
 import SGGTranslate
 import SGOpenAITranslate
 import SGSimpleSettings
+import SGOpenAIRealtimeTranslate
 
 import Postbox
 import SwiftSignalKit
@@ -24,6 +25,26 @@ private func lgWrappedTranslateSingle(
     toLang: String,
     `default`: Signal<(String, [MessageTextEntity])?, TranslationError>
 ) -> Signal<(String, [MessageTextEntity])?, TranslationError> {
+    if SGSimpleSettings.shared.translationBackend == SGSimpleSettings.TranslationBackend.openaiRealtime.rawValue, isOpenAIRealtimeTranslateConfigured {
+        let realtimeSignal: Signal<(String, [MessageTextEntity])?, TranslationError> = openAIRealtimeTranslate(text, toLang)
+            |> map { translated -> (String, [MessageTextEntity])? in
+                return (translated, [])
+            }
+            |> mapError { _ -> TranslationError in
+                return .generic
+            }
+        return realtimeSignal
+            |> `catch` { originalError -> Signal<(String, [MessageTextEntity])?, TranslationError> in
+                return gtranslate(text, toLang)
+                    |> map { translated -> (String, [MessageTextEntity])? in
+                        return (translated, [])
+                    }
+                    |> mapError { _ -> TranslationError in
+                        return originalError
+                    }
+            }
+    }
+
     if SGSimpleSettings.shared.translationBackend == SGSimpleSettings.TranslationBackend.openai.rawValue, isOpenAITranslateConfigured {
         let openAISignal: Signal<(String, [MessageTextEntity])?, TranslationError> = openAITranslate(text, toLang)
             |> map { translated -> (String, [MessageTextEntity])? in
@@ -72,6 +93,29 @@ private func lgWrappedTranslateMultiple(
     toLang: String,
     `default`: Signal<[(String, [MessageTextEntity])], TranslationError>
 ) -> Signal<[(String, [MessageTextEntity])], TranslationError> {
+    if SGSimpleSettings.shared.translationBackend == SGSimpleSettings.TranslationBackend.openaiRealtime.rawValue, isOpenAIRealtimeTranslateConfigured {
+        let realtimeSignal: Signal<[(String, [MessageTextEntity])], TranslationError> = openAIRealtimeTranslateBatch(texts.map({ $0.0 }), toLang)
+            |> map { translatedTexts -> [(String, [MessageTextEntity])] in
+                return translatedTexts.map({ ($0, []) })
+            }
+            |> mapError { _ -> TranslationError in
+                return .generic
+            }
+        return realtimeSignal
+            |> `catch` { originalError -> Signal<[(String, [MessageTextEntity])], TranslationError> in
+                let translatedSignals: [Signal<(String, [MessageTextEntity]), TranslationError>] = texts.map { (text, _) in
+                    gtranslate(text, toLang)
+                        |> map { translated -> (String, [MessageTextEntity]) in
+                            return (translated, [])
+                        }
+                        |> mapError { _ -> TranslationError in
+                            return originalError
+                        }
+                }
+                return combineLatest(translatedSignals)
+            }
+    }
+
     if SGSimpleSettings.shared.translationBackend == SGSimpleSettings.TranslationBackend.openai.rawValue, isOpenAITranslateConfigured {
         let openAISignal: Signal<[(String, [MessageTextEntity])], TranslationError> = openAITranslateBatch(texts.map({ $0.0 }), toLang)
             |> map { translatedTexts -> [(String, [MessageTextEntity])] in
@@ -137,6 +181,15 @@ func lgTranslateViaText(_ text: String, _ toLang: String) -> Signal<String, Tran
 
 // MARK: Swiftgram
 private func sgTranslateViaText(_ text: String, _ toLang: String) -> Signal<String, TranslateFetchError> {
+    if SGSimpleSettings.shared.translationBackend == SGSimpleSettings.TranslationBackend.openaiRealtime.rawValue, isOpenAIRealtimeTranslateConfigured {
+        return openAIRealtimeTranslate(text, toLang)
+            |> mapError { _ -> TranslateFetchError in
+                return .network
+            }
+            |> `catch` { _ -> Signal<String, TranslateFetchError> in
+                return gtranslate(text, toLang)
+            }
+    }
     if SGSimpleSettings.shared.translationBackend == SGSimpleSettings.TranslationBackend.openai.rawValue, isOpenAITranslateConfigured {
         return openAITranslate(text, toLang)
             |> mapError { _ -> TranslateFetchError in

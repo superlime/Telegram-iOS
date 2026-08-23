@@ -114,6 +114,14 @@ BUNDLE=ph.telegra.Telegraph
 STAGE=$(mktemp -d)
 unzip -q -o bazel-bin/Telegram/Telegram.ipa -d "$STAGE"
 SRC="$STAGE/Payload/Telegram.app"
+# Look the UDID up; do not hardcode it. The dedicated "K" sims referenced in an
+# earlier version of this file no longer exist, and simctl answers a stale UDID
+# with "Invalid device" rather than anything that hints the name has changed.
+K3="$(xcrun simctl list devices available | awk -F'[()]' '/iPhone 17 Pro \(/{print $2; exit}')"
+BUNDLE=org.ccc38e857449d6e8.Limegram   # from build-system/local-development-configuration.json
+# Fresh build output (unzipped bundle, not the .ipa). `-L` is REQUIRED — `bazel-out` is a symlink,
+# so a plain `find bazel-out …` silently returns nothing:
+SRC="$(find -L bazel-out -maxdepth 14 -path '*ios_sim_arm64-dbg*/Swiftgram_archive-root/Payload/Swiftgram.app' -type d | head -1)"
 DEST="$(xcrun simctl get_app_container "$K3" "$BUNDLE" app)"   # installed bundle path
 # GUARD before the destructive rm: never rm the installed app unless SRC actually resolved,
 # or a failed cp leaves the sim with NO app installed (relaunch then fails).

@@ -8,6 +8,7 @@ sgdeps = [
     "//Swiftgram/SGOpenAITranslate:SGOpenAITranslate",
     "//Swiftgram/SGOpenAIRealtimeTranslate:SGOpenAIRealtimeTranslate",
     "//Swiftgram/SGOpenAICasualTranslate:SGOpenAICasualTranslate",
+    "//Swiftgram/SGOpenAILunaTranslate:SGOpenAILunaTranslate",
     "//Swiftgram/SGSimpleSettings:SGSimpleSettings",
     "//Swiftgram/SGWebSettingsScheme:SGWebSettingsScheme",
     "//Swiftgram/SGGHSettingsScheme:SGGHSettingsScheme",

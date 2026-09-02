@@ -141,6 +141,39 @@ Nothing shows it: bazel stamps `Jan 1 1980` on everything there (mtime is useles
 behaves normally, as older code than the source you are reading. If you ever do copy from archive-root, verify first:
 `md5 -q .../Telegram_archive-root/Payload/Telegram.app/Frameworks/TelegramUIFramework.framework/TelegramUIFramework`
 against the same path unzipped out of the `.ipa`, and treat a mismatch as stale.
+## Upstream (Swiftgram)
+
+This repo is a fork of Swiftgram. `origin` is the fork
+(`superlime/Telegram-iOS`); `upstream` points at
+`Swiftgram/Telegram-iOS` and is **read-only** - its push URL is set to the
+unresolvable `DISABLED_read_only_mirror`, so an accidental
+`git push upstream` fails instead of trying to write to someone else's repo.
+
+Check whether upstream has moved:
+
+```sh
+git fetch upstream && git log --oneline HEAD..upstream/master
+```
+
+Empty output means there is nothing new. As of 2026-09-02 upstream `master`
+is still `cf8b23be` ("Cleanup", 2026-07-29) - the exact commit this fork
+branched from - so the fork has zero upstream drift. Newest upstream tag is
+`release-12.9.2`, the version being built here.
+
+Two things that will otherwise waste time:
+
+- **`remote.upstream.fetchRecurseSubmodules` is set to `false`.** Without it,
+  `git fetch upstream` recurses into submodules for branches like `l10n`,
+  which pin submodule commits this fork's submodule remotes do not carry. That
+  produced several minutes of `Could not access submodule` and
+  `upload-pack: not our ref` errors. With it off the fetch takes under a
+  second. This is scoped to `upstream`; `origin` is unaffected.
+- **Never merge `upstream/l10n`.** It is the Crowdin translation branch, a
+  permanently parallel line ~30k commits diverged from master, not a feature
+  branch. `upstream/swiftui` is likewise dormant (last commit October 2024;
+  it is where `SGSwiftUI` came from, already merged).
+
+## Device builds and TestFlight
 
 (The older framework-only `cp` of `TelegramUIFramework` still works and is faster, but prefer the
 whole-`.app` copy to avoid version skew.)

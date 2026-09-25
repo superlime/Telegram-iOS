@@ -1,11 +1,11 @@
 import SGAzureTranslate
 import SGGTranslate
-import SGOpenAITranslate
-import SGSimpleSettings
-import SGOpenAIRealtimeTranslate
+import SGLogging
 import SGOpenAICasualTranslate
 import SGOpenAILunaTranslate
-
+import SGOpenAIRealtimeTranslate
+import SGOpenAITranslate
+import SGSimpleSettings
 import Postbox
 import SwiftSignalKit
 
@@ -32,7 +32,8 @@ private func lgWrappedTranslateSingle(
             |> map { translated -> (String, [MessageTextEntity])? in
                 return (translated, [])
             }
-            |> mapError { _ -> TranslationError in
+            |> mapError { error -> TranslationError in
+                SGLogger.shared.log("SGTranslate", "OpenAI Realtime failed: \(error). Falling back to GTranslate")
                 return .generic
             }
         return realtimeSignal
@@ -42,6 +43,7 @@ private func lgWrappedTranslateSingle(
                         return (translated, [])
                     }
                     |> mapError { _ -> TranslationError in
+                        SGLogger.shared.log("SGTranslate", "GTranslate fallback also failed after OpenAI Realtime error")
                         return originalError
                     }
             }
@@ -52,7 +54,8 @@ private func lgWrappedTranslateSingle(
             |> map { translated -> (String, [MessageTextEntity])? in
                 return (translated, [])
             }
-            |> mapError { _ -> TranslationError in
+            |> mapError { error -> TranslationError in
+                SGLogger.shared.log("SGTranslate", "OpenAI Luna failed: \(error). Falling back to GTranslate")
                 return .generic
             }
         return lunaSignal
@@ -62,6 +65,7 @@ private func lgWrappedTranslateSingle(
                         return (translated, [])
                     }
                     |> mapError { _ -> TranslationError in
+                        SGLogger.shared.log("SGTranslate", "GTranslate fallback also failed after OpenAI Luna error")
                         return originalError
                     }
             }
@@ -72,7 +76,8 @@ private func lgWrappedTranslateSingle(
             |> map { translated -> (String, [MessageTextEntity])? in
                 return (translated, [])
             }
-            |> mapError { _ -> TranslationError in
+            |> mapError { error -> TranslationError in
+                SGLogger.shared.log("SGTranslate", "OpenAI Casual failed: \(error). Falling back to GTranslate")
                 return .generic
             }
         return casualSignal
@@ -82,6 +87,7 @@ private func lgWrappedTranslateSingle(
                         return (translated, [])
                     }
                     |> mapError { _ -> TranslationError in
+                        SGLogger.shared.log("SGTranslate", "GTranslate fallback also failed after OpenAI Casual error")
                         return originalError
                     }
             }
@@ -92,7 +98,8 @@ private func lgWrappedTranslateSingle(
             |> map { translated -> (String, [MessageTextEntity])? in
                 return (translated, [])
             }
-            |> mapError { _ -> TranslationError in
+            |> mapError { error -> TranslationError in
+                SGLogger.shared.log("SGTranslate", "OpenAI failed: \(error). Falling back to GTranslate")
                 return .generic
             }
         return openAISignal
@@ -102,6 +109,7 @@ private func lgWrappedTranslateSingle(
                         return (translated, [])
                     }
                     |> mapError { _ -> TranslationError in
+                        SGLogger.shared.log("SGTranslate", "GTranslate fallback also failed after OpenAI error")
                         return originalError
                     }
             }
@@ -112,7 +120,8 @@ private func lgWrappedTranslateSingle(
             |> map { translated -> (String, [MessageTextEntity])? in
                 return (translated, [])
             }
-            |> mapError { _ -> TranslationError in
+            |> mapError { error -> TranslationError in
+                SGLogger.shared.log("SGTranslate", "Azure failed: \(error). Falling back to GTranslate")
                 return .generic
             }
         return azureSignal
@@ -122,6 +131,7 @@ private func lgWrappedTranslateSingle(
                         return (translated, [])
                     }
                     |> mapError { _ -> TranslationError in
+                        SGLogger.shared.log("SGTranslate", "GTranslate fallback also failed after Azure error")
                         return originalError
                     }
             }
@@ -140,7 +150,8 @@ private func lgWrappedTranslateMultiple(
             |> map { translatedTexts -> [(String, [MessageTextEntity])] in
                 return translatedTexts.map({ ($0, []) })
             }
-            |> mapError { _ -> TranslationError in
+            |> mapError { error -> TranslationError in
+                SGLogger.shared.log("SGTranslate", "OpenAI Realtime failed: \(error). Falling back to GTranslate")
                 return .generic
             }
         return realtimeSignal
@@ -151,6 +162,7 @@ private func lgWrappedTranslateMultiple(
                             return (translated, [])
                         }
                         |> mapError { _ -> TranslationError in
+                            SGLogger.shared.log("SGTranslate", "GTranslate fallback also failed after OpenAI Realtime error")
                             return originalError
                         }
                 }
@@ -163,7 +175,8 @@ private func lgWrappedTranslateMultiple(
             |> map { translatedTexts -> [(String, [MessageTextEntity])] in
                 return translatedTexts.map({ ($0, []) })
             }
-            |> mapError { _ -> TranslationError in
+            |> mapError { error -> TranslationError in
+                SGLogger.shared.log("SGTranslate", "OpenAI Luna failed: \(error). Falling back to GTranslate")
                 return .generic
             }
         return lunaSignal
@@ -174,6 +187,7 @@ private func lgWrappedTranslateMultiple(
                             return (translated, [])
                         }
                         |> mapError { _ -> TranslationError in
+                            SGLogger.shared.log("SGTranslate", "GTranslate fallback also failed after OpenAI Luna error")
                             return originalError
                         }
                 }
@@ -186,7 +200,8 @@ private func lgWrappedTranslateMultiple(
             |> map { translatedTexts -> [(String, [MessageTextEntity])] in
                 return translatedTexts.map({ ($0, []) })
             }
-            |> mapError { _ -> TranslationError in
+            |> mapError { error -> TranslationError in
+                SGLogger.shared.log("SGTranslate", "OpenAI Casual failed: \(error). Falling back to GTranslate")
                 return .generic
             }
         return casualSignal
@@ -197,6 +212,7 @@ private func lgWrappedTranslateMultiple(
                             return (translated, [])
                         }
                         |> mapError { _ -> TranslationError in
+                            SGLogger.shared.log("SGTranslate", "GTranslate fallback also failed after OpenAI Casual error")
                             return originalError
                         }
                 }
@@ -209,7 +225,8 @@ private func lgWrappedTranslateMultiple(
             |> map { translatedTexts -> [(String, [MessageTextEntity])] in
                 return translatedTexts.map({ ($0, []) })
             }
-            |> mapError { _ -> TranslationError in
+            |> mapError { error -> TranslationError in
+                SGLogger.shared.log("SGTranslate", "OpenAI failed: \(error). Falling back to GTranslate")
                 return .generic
             }
         return openAISignal
@@ -220,6 +237,7 @@ private func lgWrappedTranslateMultiple(
                             return (translated, [])
                         }
                         |> mapError { _ -> TranslationError in
+                            SGLogger.shared.log("SGTranslate", "GTranslate fallback also failed after OpenAI error")
                             return originalError
                         }
                 }
@@ -232,7 +250,8 @@ private func lgWrappedTranslateMultiple(
             |> map { translatedTexts -> [(String, [MessageTextEntity])] in
                 return translatedTexts.map({ ($0, []) })
             }
-            |> mapError { _ -> TranslationError in
+            |> mapError { error -> TranslationError in
+                SGLogger.shared.log("SGTranslate", "Azure failed: \(error). Falling back to GTranslate")
                 return .generic
             }
         return azureSignal
@@ -243,6 +262,7 @@ private func lgWrappedTranslateMultiple(
                             return (translated, [])
                         }
                         |> mapError { _ -> TranslationError in
+                            SGLogger.shared.log("SGTranslate", "GTranslate fallback also failed after Azure error")
                             return originalError
                         }
                 }
@@ -271,7 +291,8 @@ func lgTranslateViaText(_ text: String, _ toLang: String) -> Signal<String, Tran
 private func sgTranslateViaText(_ text: String, _ toLang: String, _ context: [SGCasualTranslateContextMessage] = []) -> Signal<String, TranslateFetchError> {
     if SGSimpleSettings.shared.translationBackend == SGSimpleSettings.TranslationBackend.openaiRealtime.rawValue, isOpenAIRealtimeTranslateConfigured {
         return openAIRealtimeTranslate(text, toLang)
-            |> mapError { _ -> TranslateFetchError in
+            |> mapError { error -> TranslateFetchError in
+                SGLogger.shared.log("SGTranslate", "OpenAI Realtime failed: \(error). Falling back to GTranslate")
                 return .network
             }
             |> `catch` { _ -> Signal<String, TranslateFetchError> in
@@ -280,7 +301,8 @@ private func sgTranslateViaText(_ text: String, _ toLang: String, _ context: [SG
     }
     if SGSimpleSettings.shared.translationBackend == SGSimpleSettings.TranslationBackend.openaiLuna.rawValue, isOpenAILunaTranslateConfigured {
         return openAILunaTranslate(text, toLang, context: context)
-            |> mapError { _ -> TranslateFetchError in
+            |> mapError { error -> TranslateFetchError in
+                SGLogger.shared.log("SGTranslate", "OpenAI Luna failed: \(error). Falling back to GTranslate")
                 return .network
             }
             |> `catch` { _ -> Signal<String, TranslateFetchError> in
@@ -289,7 +311,8 @@ private func sgTranslateViaText(_ text: String, _ toLang: String, _ context: [SG
     }
     if SGSimpleSettings.shared.translationBackend == SGSimpleSettings.TranslationBackend.openaiCasual.rawValue, isOpenAICasualTranslateConfigured {
         return openAICasualTranslate(text, toLang, context: context)
-            |> mapError { _ -> TranslateFetchError in
+            |> mapError { error -> TranslateFetchError in
+                SGLogger.shared.log("SGTranslate", "OpenAI Casual failed: \(error). Falling back to GTranslate")
                 return .network
             }
             |> `catch` { _ -> Signal<String, TranslateFetchError> in
@@ -298,7 +321,8 @@ private func sgTranslateViaText(_ text: String, _ toLang: String, _ context: [SG
     }
     if SGSimpleSettings.shared.translationBackend == SGSimpleSettings.TranslationBackend.openai.rawValue, isOpenAITranslateConfigured {
         return openAITranslate(text, toLang)
-            |> mapError { _ -> TranslateFetchError in
+            |> mapError { error -> TranslateFetchError in
+                SGLogger.shared.log("SGTranslate", "OpenAI failed: \(error). Falling back to GTranslate")
                 return .network
             }
             |> `catch` { _ -> Signal<String, TranslateFetchError> in
@@ -307,7 +331,8 @@ private func sgTranslateViaText(_ text: String, _ toLang: String, _ context: [SG
     }
     if SGSimpleSettings.shared.translationBackend == SGSimpleSettings.TranslationBackend.azure.rawValue, isAzureTranslateConfigured {
         return azureTranslate(text, toLang)
-            |> mapError { _ -> TranslateFetchError in
+            |> mapError { error -> TranslateFetchError in
+                SGLogger.shared.log("SGTranslate", "Azure failed: \(error). Falling back to GTranslate")
                 return .network
             }
             |> `catch` { _ -> Signal<String, TranslateFetchError> in
@@ -317,8 +342,6 @@ private func sgTranslateViaText(_ text: String, _ toLang: String, _ context: [SG
     return gtranslate(text, toLang)
 }
 
-// Limegram's version of the per-message "via text" translation, used instead of Swiftgram's
-// (same name, different labels, in SGTranslate.swift) when a Limegram backend is selected.
 // MARK: Swiftgram
 // A short sender label for the context window: a first name where there is one,
 // "You" for the account's own messages. Deliberately not the full display title

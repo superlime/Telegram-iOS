@@ -41,6 +41,7 @@ private enum SGControllerSection: Int32, SGItemListSection {
     case translation
     case voiceMessages
     case calls
+    case callVideo
     case photo
     case stickers
     case videoNotes
@@ -114,6 +115,9 @@ private enum SGBoolSetting: String {
     case videoControlsInFooter
     case combinedMediaViewer
     case hideAccountInNotifications
+    case callThermalAutoThrottle
+    case callReduceVideoEffects
+    case callShowThermalStatus
 }
 
 private enum SGOneFromManySetting: String {
@@ -124,6 +128,10 @@ private enum SGOneFromManySetting: String {
 //    case allChatsFolderPositionOverride
     case translationBackend
     case transcriptionBackend
+    case callVideoResolution
+    case callVideoFrameRate
+    case callVideoMaxBitrate
+    case callDimScreen
 }
 
 private enum SGSliderSetting: String {
@@ -252,6 +260,17 @@ private func SGControllerEntries(presentationData: PresentationData, callListSet
     entries.append(.header(id: id.count, section: .calls, text: strings.Calls_TabTitle.uppercased(), badge: nil))
     entries.append(.toggle(id: id.count, section: .calls, settingName: .enableVoipTcp, value: experimentalUISettings.enableVoipTcp, text: "Force TCP", enabled: true))
     entries.append(.notice(id: id.count, section: .calls, text: "Common.KnowWhatYouDo".i18n(lang)))
+
+    // MARK: Swiftgram - cooler video calls
+    entries.append(.header(id: id.count, section: .callVideo, text: i18n("Settings.CallVideo.Header", lang), badge: nil))
+    entries.append(.oneFromManySelector(id: id.count, section: .callVideo, settingName: .callVideoResolution, text: i18n("Settings.CallVideo.Resolution", lang), value: i18n("Settings.CallVideo.Resolution.\(SGSimpleSettings.shared.callVideoResolutionEnum.rawValue)", lang), enabled: true))
+    entries.append(.oneFromManySelector(id: id.count, section: .callVideo, settingName: .callVideoFrameRate, text: i18n("Settings.CallVideo.FrameRate", lang), value: i18n("Settings.CallVideo.FrameRate.\(SGSimpleSettings.shared.callVideoFrameRateEnum.rawValue)", lang), enabled: true))
+    entries.append(.oneFromManySelector(id: id.count, section: .callVideo, settingName: .callVideoMaxBitrate, text: i18n("Settings.CallVideo.MaxBitrate", lang), value: i18n("Settings.CallVideo.MaxBitrate.\(SGSimpleSettings.shared.callVideoMaxBitrateEnum.rawValue)", lang), enabled: true))
+    entries.append(.toggle(id: id.count, section: .callVideo, settingName: .callThermalAutoThrottle, value: SGSimpleSettings.shared.callThermalAutoThrottle, text: i18n("Settings.CallVideo.AutoThrottle", lang), enabled: true))
+    entries.append(.oneFromManySelector(id: id.count, section: .callVideo, settingName: .callDimScreen, text: i18n("Settings.CallVideo.DimScreen", lang), value: i18n("Settings.CallVideo.DimScreen.\(SGSimpleSettings.shared.callDimScreenEnum.rawValue)", lang), enabled: true))
+    entries.append(.toggle(id: id.count, section: .callVideo, settingName: .callReduceVideoEffects, value: SGSimpleSettings.shared.callReduceVideoEffects, text: i18n("Settings.CallVideo.ReduceEffects", lang), enabled: true))
+    entries.append(.toggle(id: id.count, section: .callVideo, settingName: .callShowThermalStatus, value: SGSimpleSettings.shared.callShowThermalStatus, text: i18n("Settings.CallVideo.ShowThermalStatus", lang), enabled: true))
+    entries.append(.notice(id: id.count, section: .callVideo, text: i18n("Settings.CallVideo.Notice", lang)))
     
     entries.append(.header(id: id.count, section: .photo, text: strings.NetworkUsageSettings_MediaImageDataSection, badge: nil))
     entries.append(.header(id: id.count, section: .photo, text: strings.PhotoEditor_QualityTool.uppercased(), badge: nil))
@@ -545,6 +564,12 @@ public func sgSettingsController(context: AccountContext/*, focusOnItemTag: Int?
         case .hideAccountInNotifications:
             SGSimpleSettings.shared.hideAccountInNotifications = value
             SGSimpleSettings.shared.synchronizeShared()
+        case .callThermalAutoThrottle:
+            SGSimpleSettings.shared.callThermalAutoThrottle = value
+        case .callReduceVideoEffects:
+            SGSimpleSettings.shared.callReduceVideoEffects = value
+        case .callShowThermalStatus:
+            SGSimpleSettings.shared.callShowThermalStatus = value
         }
     }, updateSliderValue: { setting, value in
         switch (setting) {
@@ -691,6 +716,34 @@ public func sgSettingsController(context: AccountContext/*, focusOnItemTag: Int?
                     }
                     options.append(SGOneFromManyOption(title: i18n("Settings.Transcription.Backend.\(value.rawValue)", presentationData.strings.baseLanguageCode), isSelected: SGSimpleSettings.shared.transcriptionBackend == value.rawValue, action: {
                         setAction(value.rawValue)
+                    }))
+                }
+            case .callVideoResolution:
+                for value in SGSimpleSettings.CallVideoResolution.allCases {
+                    options.append(SGOneFromManyOption(title: i18n("Settings.CallVideo.Resolution.\(value.rawValue)", presentationData.strings.baseLanguageCode), isSelected: SGSimpleSettings.shared.callVideoResolution == value.rawValue, action: {
+                        SGSimpleSettings.shared.callVideoResolution = value.rawValue
+                        simplePromise.set(true)
+                    }))
+                }
+            case .callVideoFrameRate:
+                for value in SGSimpleSettings.CallVideoFrameRate.allCases {
+                    options.append(SGOneFromManyOption(title: i18n("Settings.CallVideo.FrameRate.\(value.rawValue)", presentationData.strings.baseLanguageCode), isSelected: SGSimpleSettings.shared.callVideoFrameRate == value.rawValue, action: {
+                        SGSimpleSettings.shared.callVideoFrameRate = value.rawValue
+                        simplePromise.set(true)
+                    }))
+                }
+            case .callVideoMaxBitrate:
+                for value in SGSimpleSettings.CallVideoMaxBitrate.allCases {
+                    options.append(SGOneFromManyOption(title: i18n("Settings.CallVideo.MaxBitrate.\(value.rawValue)", presentationData.strings.baseLanguageCode), isSelected: SGSimpleSettings.shared.callVideoMaxBitrate == value.rawValue, action: {
+                        SGSimpleSettings.shared.callVideoMaxBitrate = value.rawValue
+                        simplePromise.set(true)
+                    }))
+                }
+            case .callDimScreen:
+                for value in SGSimpleSettings.CallDimScreen.allCases {
+                    options.append(SGOneFromManyOption(title: i18n("Settings.CallVideo.DimScreen.\(value.rawValue)", presentationData.strings.baseLanguageCode), isSelected: SGSimpleSettings.shared.callDimScreen == value.rawValue, action: {
+                        SGSimpleSettings.shared.callDimScreen = value.rawValue
+                        simplePromise.set(true)
                     }))
                 }
             case .nyStyle:

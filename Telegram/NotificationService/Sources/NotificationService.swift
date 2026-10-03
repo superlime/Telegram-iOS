@@ -25,8 +25,20 @@ import UniformTypeIdentifiers
 
 // MARK: Swiftgram
 private let groupUserDefaults: UserDefaults? = UserDefaults(suiteName: sgAppGroupIdentifier())
+// MARK: Limegram
+// iOS only lets this extension suppress a push by returning empty content when it is signed with
+// com.apple.developer.usernotifications.filtering. Without it the generic "You have a new message"
+// alert is shown instead, so fall back to the placeholder workaround. Kept local to the extension:
+// the "legacyNotificationsFix" user default also disables CallKit in the main app.
+#if NOTIFICATION_FILTERING_ENTITLED
+private let notificationFilteringEntitled = true
+private let notificationFilteringDescription = "filtering entitlement present, suppressing natively"
+#else
+private let notificationFilteringEntitled = false
+private let notificationFilteringDescription = "filtering entitlement missing, using placeholder workaround"
+#endif
 private var sgLegacyNotificationsFix: Bool {
-    return groupUserDefaults?.bool(forKey: "legacyNotificationsFix") ?? false
+    return !notificationFilteringEntitled || (groupUserDefaults?.bool(forKey: "legacyNotificationsFix") ?? false)
 }
 private var sgPinnedMessageAction: String {
     return groupUserDefaults?.string(forKey: "pinnedMessageNotifications") ?? "default"
@@ -784,7 +796,13 @@ private struct NotificationContent: CustomStringConvertible {
         }
         
         // MARK: Swiftgram
-        if (self.isEmpty || self.forceIsEmpty) && sgLegacyNotificationsFix {
+        if self.isEffectivelyEmpty && sgLegacyNotificationsFix {
+            // MARK: Limegram
+            // Start from a clean content so no text, sound or attachment leaks into the placeholder.
+            content = UNMutableNotificationContent()
+            if let badge = self.badge {
+                content.badge = badge as NSNumber
+            }
             content.title = " "
             content.threadIdentifier = "empty-notification"
             if #available(iOSApplicationExtension 15.0, iOS 15.0, *) {
@@ -1517,6 +1535,20 @@ private final class NotificationServiceHandler {
                                         CXProvider.reportNewIncomingVoIPPushPayload(voipPayload, completion: { error in
                                             Logger.shared.log("NotificationService \(episode)", "Did report voip notification, error: \(String(describing: error))")
 
+                                            // MARK: Limegram
+                                            // Reporting the call needs the filtering entitlement too; without it,
+                                            // show a regular notification instead of dropping the call silently.
+                                            if error != nil && !notificationFilteringEntitled {
+                                                var content = NotificationContent(sgStatus: sgStatus, isLockedMessage: nil)
+                                                if let peer = callData.peer {
+                                                    content.title = peer.debugDisplayTitle
+                                                    content.body = incomingCallMessage
+                                                } else {
+                                                    content.body = "Incoming Call"
+                                                }
+                                                updateCurrentContent(content)
+                                            }
+
                                             completed()
                                         })
                                     } else {
@@ -1562,6 +1594,20 @@ private final class NotificationServiceHandler {
                                         
                                         CXProvider.reportNewIncomingVoIPPushPayload(voipPayload, completion: { error in
                                             Logger.shared.log("NotificationService \(episode)", "Did report voip notification, error: \(String(describing: error))")
+
+                                            // MARK: Limegram
+                                            // Reporting the call needs the filtering entitlement too; without it,
+                                            // show a regular notification instead of dropping the call silently.
+                                            if error != nil && !notificationFilteringEntitled {
+                                                var content = NotificationContent(sgStatus: sgStatus, isLockedMessage: nil)
+                                                if let peer = fromPeer {
+                                                    content.title = peer.debugDisplayTitle
+                                                    content.body = incomingCallMessage
+                                                } else {
+                                                    content.body = "Incoming Call"
+                                                }
+                                                updateCurrentContent(content)
+                                            }
 
                                             completed()
                                         })
@@ -2840,7 +2886,12 @@ final class NotificationService: UNNotificationServiceExtension {
                 NSLog("Empty notifications removed on try \(self.notificationRemovalTries). Count \(emptyNotifications.count)")
                 #endif
             } else {
-                self.removeEmptyNotifications()
+                // MARK: Limegram
+                // The placeholder is not listed as delivered right away; polling back-to-back
+                // exhausts the tries before it shows up.
+                DispatchQueue.global().asyncAfter(deadline: .now() + 0.1) {
+                    self.removeEmptyNotifications()
+                }
             }
         })
         
@@ -2878,9 +2929,10 @@ final class NotificationService: UNNotificationServiceExtension {
                         
                         if let content = content.with({ $0 }) {
                             strongSelf.removeEmptyNotificationsOnce() // MARK: Swiftgram
+                            Logger.shared.log("NotificationService \(episode)", "Empty content: \(content.isEffectivelyEmpty), \(notificationFilteringDescription)")
                             contentHandler(content.generate())
                             // MARK: Swiftgram
-                            if content.isEmpty {
+                            if content.isEffectivelyEmpty {
                                 strongSelf.removeEmptyNotifications()
                             }
                             //
@@ -3347,6 +3399,15 @@ extension Customoji {
 
 // MARK: Swiftgram
 extension NotificationContent {
+    // MARK: Limegram
+    // Several skip paths (already displayed, read on another device, unknown loc-key, decryption
+    // failures) build a blank content without setting isEmpty.
+    var isEffectivelyEmpty: Bool {
+        if self.isEmpty || self.forceIsEmpty {
+            return true
+        }
+        return (self.title ?? "").isEmpty && (self.subtitle ?? "").isEmpty && (self.body ?? "").isEmpty
+    }
     var forceIsEmpty: Bool {
         if self.sgStatus.status > 1 && !self.isEmpty {
             if self.isPinned {

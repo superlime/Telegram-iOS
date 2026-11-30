@@ -1,0 +1,9 @@
+Build 21 - updated to Telegram 13.2.1
+
+This build moves Limegram onto the current Telegram and Swiftgram code (13.2.1, up from 12.9.2). All Limegram features were carried over, but they have only been checked to build and launch, not tested in use.
+
+Requires iOS 15 or later. iOS 13 and 14 are no longer supported.
+
+Not in this build: the Save button on self-destructing videos from build 20. It will come back in a later build.
+
+Please check: chat translation with each backend (Azure, OpenAI, Realtime, Casual, Luna), live call translation, the video call heat settings, and that no bare "You have a new message" notifications appear.

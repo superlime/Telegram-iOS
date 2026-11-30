@@ -7,7 +7,7 @@ are read; "Subsystem guides" below lists them. **Put a new subsystem's notes the
 
 ## Build
 
-The app is built using Bazel via the `Make.py` wrapper. There is no selective per-module build — the only supported invocation builds the full `Telegram/Swiftgram` target, producing `bazel-bin/Telegram/Swiftgram.ipa`.
+The app is built using Bazel via the `Make.py` wrapper. There is no selective per-module build — the only supported invocation builds the full `Telegram/Telegram` target.
 
 **Command:**
 
@@ -15,34 +15,22 @@ The app is built using Bazel via the `Make.py` wrapper. There is no selective pe
 python3 build-system/Make/Make.py --overrideXcodeVersion \
  --cacheDir ~/telegram-bazel-cache \
  build \
- --configurationPath build-system/local-development-configuration.json \
- --codesigningInformationPath build-system/fake-codesigning \
- --buildNumber=1 --configuration=debug_sim_arm64
+ --configurationPath build-system/appstore-configuration.json \
+ --gitCodesigningRepository git@gitlab.com:peter-iakovlev/fastlanematch.git \
+ --gitCodesigningType development --gitCodesigningUseCurrent --buildNumber=1 --configuration=debug_sim_arm64
 ```
 
-**Codesigning is directory-based on this machine, not git-based.** The
-`--gitCodesigningRepository` form documented previously does not work here: there
-is no `~/.zshrc` and `TELEGRAM_CODESIGNING_GIT_PASSWORD` is not set in any shell
-init file, so the fetch fails. Real profiles are committed instead:
-
-| Path | Profiles | Use |
-| --- | --- | --- |
-| `build-system/fake-codesigning` | 9 × App Store distribution | simulator builds, TestFlight |
-| `build-system/fake-codesigning-dev` | 9 × development (device-scoped) | direct install on a tethered device |
-
-Bazel is not on `PATH`; Make.py drives `build-input/bazel-8.4.2-darwin-arm64`.
-Warm-cache timings: simulator ~10 min, `debug_arm64` ~10 min the first time then
-~15s, `release_arm64` ~18 min.
-
 Add `--continueOnError` after `build` (forwards to bazel's `--keep_going`) when verifying changes that may surface errors in many files at once — it lets the full set of errors land in one pass instead of stopping at the first failing target.
+
+The build needs `TELEGRAM_CODESIGNING_GIT_PASSWORD` in the environment. It is set in `~/.zshrc` but Claude Code's bash tool does NOT source shell config by default. Prefix build commands with `source ~/.zshrc 2>/dev/null;` to pick it up.
 
 **Running tests.** `Make.py test` runs Bazel test targets (same config + codesigning as `build`, forced `debug_sim_arm64`). It accepts `--target <label>` (default `Tests/AllTests`) so a single `ios_unit_test` can run in isolation, e.g.:
 
 ```sh
-python3 build-system/Make/Make.py --overrideXcodeVersion --cacheDir ~/telegram-bazel-cache \
- test --configurationPath build-system/local-development-configuration.json \
- --codesigningInformationPath build-system/fake-codesigning \
- --target //submodules/TextFormat:TextFormatTests
+source ~/.zshrc 2>/dev/null; python3 build-system/Make/Make.py --overrideXcodeVersion --cacheDir ~/telegram-bazel-cache \
+ test --configurationPath build-system/appstore-configuration.json \
+ --gitCodesigningRepository git@gitlab.com:peter-iakovlev/fastlanematch.git \
+ --gitCodesigningType development --gitCodesigningUseCurrent --target //submodules/TextFormat:TextFormatTests
 ```
 
 An `ios_unit_test` here needs an `ios_test_runner` pinned to a real device/OS (e.g. `iPhone 17` / `26.5`) — the default runner picks an invalid device and the test process exits 15. **Run targets via `--target`, not the default suite:** `Tests/AllTests` references a dangling `//submodules/TgVoipWebrtc:TgCallsTests`, so the default fails to build until that suite is repaired.
@@ -114,18 +102,10 @@ BUNDLE=ph.telegra.Telegraph
 STAGE=$(mktemp -d)
 unzip -q -o bazel-bin/Telegram/Telegram.ipa -d "$STAGE"
 SRC="$STAGE/Payload/Telegram.app"
-# Look the UDID up; do not hardcode it. The dedicated "K" sims referenced in an
-# earlier version of this file no longer exist, and simctl answers a stale UDID
-# with "Invalid device" rather than anything that hints the name has changed.
-K3="$(xcrun simctl list devices available | awk -F'[()]' '/iPhone 17 Pro \(/{print $2; exit}')"
-BUNDLE=org.ccc38e857449d6e8.Limegram   # from build-system/local-development-configuration.json
-# Fresh build output (unzipped bundle, not the .ipa). `-L` is REQUIRED — `bazel-out` is a symlink,
-# so a plain `find bazel-out …` silently returns nothing:
-SRC="$(find -L bazel-out -maxdepth 14 -path '*ios_sim_arm64-dbg*/Swiftgram_archive-root/Payload/Swiftgram.app' -type d | head -1)"
 DEST="$(xcrun simctl get_app_container "$K3" "$BUNDLE" app)"   # installed bundle path
 # GUARD before the destructive rm: never rm the installed app unless SRC actually resolved,
 # or a failed cp leaves the sim with NO app installed (relaunch then fails).
-[ -x "$SRC/Swiftgram" ] || { echo "no fresh bundle at SRC=$SRC — aborting"; exit 1; }
+[ -x "$SRC/Telegram" ] || { echo "no fresh bundle at SRC=$SRC — aborting"; exit 1; }
 xcrun simctl terminate "$K3" "$BUNDLE" 2>/dev/null            # terminate before replacing the running binary
 rm -rf "$DEST" && cp -Rp "$SRC" "$DEST"                        # replace bundle in place; data container untouched
 rm -rf "$STAGE"   # every staging left behind keeps ~580 MB in $TMPDIR
@@ -141,39 +121,6 @@ Nothing shows it: bazel stamps `Jan 1 1980` on everything there (mtime is useles
 behaves normally, as older code than the source you are reading. If you ever do copy from archive-root, verify first:
 `md5 -q .../Telegram_archive-root/Payload/Telegram.app/Frameworks/TelegramUIFramework.framework/TelegramUIFramework`
 against the same path unzipped out of the `.ipa`, and treat a mismatch as stale.
-## Upstream (Swiftgram)
-
-This repo is a fork of Swiftgram. `origin` is the fork
-(`superlime/Telegram-iOS`); `upstream` points at
-`Swiftgram/Telegram-iOS` and is **read-only** - its push URL is set to the
-unresolvable `DISABLED_read_only_mirror`, so an accidental
-`git push upstream` fails instead of trying to write to someone else's repo.
-
-Check whether upstream has moved:
-
-```sh
-git fetch upstream && git log --oneline HEAD..upstream/master
-```
-
-Empty output means there is nothing new. As of 2026-09-02 upstream `master`
-is still `cf8b23be` ("Cleanup", 2026-07-29) - the exact commit this fork
-branched from - so the fork has zero upstream drift. Newest upstream tag is
-`release-12.9.2`, the version being built here.
-
-Two things that will otherwise waste time:
-
-- **`remote.upstream.fetchRecurseSubmodules` is set to `false`.** Without it,
-  `git fetch upstream` recurses into submodules for branches like `l10n`,
-  which pin submodule commits this fork's submodule remotes do not carry. That
-  produced several minutes of `Could not access submodule` and
-  `upload-pack: not our ref` errors. With it off the fetch takes under a
-  second. This is scoped to `upstream`; `origin` is unaffected.
-- **Never merge `upstream/l10n`.** It is the Crowdin translation branch, a
-  permanently parallel line ~30k commits diverged from master, not a feature
-  branch. `upstream/swiftui` is likewise dormant (last commit October 2024;
-  it is where `SGSwiftUI` came from, already merged).
-
-## Device builds and TestFlight
 
 (The older framework-only `cp` of `TelegramUIFramework` still works and is faster, but prefer the
 whole-`.app` copy to avoid version skew.)
@@ -202,224 +149,6 @@ downloads it again from the internet and misses the 60s `--remote_timeout` (the 
 only up to Rust 1.98.0, so `MODULE.bazel` supplies 1.98.1's in
 `rust.toolchain(sha256s = …)`. **Bumping the Rust version means updating that dict** (each archive's checksum is at
 `static.rust-lang.org/dist/<archive>.sha256`), or dropping it once rules_rust's `known_shas.bzl` covers the version.
-altool reads the key from `~/.appstoreconnect/private_keys/AuthKey_343KK3A33G.p8`
-(copy of `build-system/AuthKey_343KK3A33G.p8`). **Bump `--buildNumber` every
-upload** — Apple rejects a duplicate `CFBundleVersion` within a version. Always
-`--validate-app` first; it catches the same errors as the upload without burning
-a build number. Processing to `VALID` takes 5-15 min; the internal beta group
-"Limegram Internal" has `hasAccessToAllBuilds=true`, so a processed build needs no
-further wiring (and explicitly POSTing to that group's `relationships/builds`
-returns a harmless 422 — builds attach on their own).
-
-Note `build-system/register_app.py` carries a stale `TEAM_ID` (`C67CF9S4VU`) and a
-`PRIVATE_KEY_PATH` pointing outside this checkout. The live team is `KH29VAV74D`.
-
-### Entitlements must be a subset of what the profile grants
-
-`ProcessEntitlementsFiles` fails the build when the generated entitlements name a
-key the provisioning profile lacks — but **simulator builds skip that check
-entirely**, so an entitlement mistake stays invisible until the first
-`debug_arm64`/`release_arm64` build. When adding a capability, gate it on the
-bundle id in `Telegram/BUILD` the way `unrestricted_voip_fragment` and
-`carplay_fragment` do, rather than emitting it unconditionally; Apple grants
-things like CarPlay Messaging per-app-id and forks do not inherit them.
-
-Open follow-up: `MinimumOSVersion` is 13.0. From Spring 2027 App Store Connect
-rejects uploads below iOS 15.0 (altool warning 90068).
-
-### Notification filtering entitlement (bare "You have a new message" pushes)
-
-Telegram sends every push with a generic outer alert (`PUSH_ENCRYPTED_MESSAGE`). The
-notification service extension suppresses housekeeping pushes (read elsewhere, deleted,
-muted, already displayed) by returning empty content, which iOS honours only when the
-extension is signed with `com.apple.developer.usernotifications.filtering`. Limegram's
-profiles lack it, so without a workaround each of those pushes shows up as a senderless
-"You have a new message".
-
-Make.py reads the NotificationService profile and writes
-`telegram_notification_filtering_entitled` to `variables.bzl`; when it is False,
-`NotificationService.swift` posts a passive placeholder (thread `empty-notification`) and
-deletes it, and shows a plain "is calling you" notification when the CallKit report fails
-(that API needs the same entitlement). Do not use the Debug toggle "[OLD] Fix empty
-notifications" for this: it also disables CallKit.
-
-To drop the workaround: request the entitlement from Apple as Account Holder
-(https://developer.apple.com/contact/request/notification-service), enable it on the
-`org.ccc38e857449d6e8.Limegram.NotificationService` App ID, and regenerate the
-NotificationService profile in both `fake-codesigning` and `fake-codesigning-dev`. No BUILD
-change is needed; the next Make.py run prints `NSE notification filtering entitlement: True`.
-
-## Translation backends
-
-Message translation routes through a user-selectable service, chosen in Swiftgram
-Settings ▸ Translation ▸ Service and stored as
-`SGSimpleSettings.TranslationBackend`:
-
-| Case | Implementation |
-| --- | --- |
-| `default` | Telegram's own translation API |
-| `gtranslate` | `Swiftgram/SGGTranslate` — scrapes `translate.google.com/m`, one request per line |
-| `system` | iOS 18+ `Translation` framework (`TranslateScreen.swift`) |
-| `azure` | `Swiftgram/SGAzureTranslate` — Azure AI Translator REST v3.0, native array batching |
-| `openai` | `Swiftgram/SGOpenAITranslate` — OpenAI chat completions behind a translation prompt, one request per message |
-| `openaiRealtime` | `Swiftgram/SGOpenAIRealtimeTranslate` — `gpt-realtime-2` over the realtime WebSocket, batches sequentially down one socket |
-| `openaiCasual` | `Swiftgram/SGOpenAICasualTranslate` — `gpt-4o` over chat completions, casual register, 6-message context window |
-| `openaiLuna` | `Swiftgram/SGOpenAILunaTranslate` — `gpt-5.6-luna`, the same provider and prompt as `openaiCasual` with a 20-message window |
-
-The selection is applied in `sgWrappedTranslateSingle` / `sgWrappedTranslateMultiple`
-(`TelegramCore/.../TelegramEngineMessages.swift`) and `sgTranslateViaText`
-(`TelegramCore/.../Translate.swift`). To add a backend: add the enum case, add a
-branch in those three functions, add a `Settings.Translation.Backend.<case>`
-string, and add the module to `submodules/TelegramCore/BUILD`'s `sgdeps`. Also
-add it to `SGTranslationCompareModel` and to the skip-when-unconfigured checks in
-`SGSettingsController`, or the new service is invisible in both the picker and
-the comparison screen.
-
-Two things to know when debugging a backend:
-
-- **Failures fall back silently to GTranslate.** A bad credential produces
-  plausible translations from the wrong service rather than an error. To confirm
-  which service answered, translate the same text under two settings and compare
-  wording.
-- `translationBackendUsesLocalText` (in `SGSimpleSettings`) is what the chat UI
-  checks to force the client-side `viaText:` path regardless of Premium status.
-  A new client-side backend must be added to it, not just to the enum.
-
-### The OpenAI backend is a prompt, not a translation API
-
-Two consequences worth knowing before changing it:
-
-- **One request per message, deliberately.** Asking the model for a batch in a
-  single call means trusting it to return exactly N items in order; one malformed
-  reply would scramble a whole chat. Translating a 40-message chat is 40 calls.
-- **Replies are post-processed.** Models wrap output in quotes despite being told
-  not to, so a single pair of wrapping quotes is stripped — unless the original
-  message was itself quoted.
-
-There are **two** chat-completions backends, `openai` (gpt-5.1) and
-`openaiCasual` (gpt-4o). They are the same code with a different model and
-prompt: `openai` is told to preserve the original and not editorialise, while
-`openaiCasual` is told to write what a native speaker would actually say —
-regional idiom, contractions, relaxed register — favouring that over literal
-accuracy. Measured side by side, `T'inquiète pas, c'est pas grave` versus
-`Pas de souci, ce n'est pas grave`. Neither is strictly better; that is why both
-are selectable and why the comparison screen shows them together.
-
-`SGOpenAILunaTranslate` is in turn a mechanical copy of the casual provider,
-differing in exactly two values: `model` (`gpt-5.6-luna`) and
-`contextMessageCount` (20 against 6). It does not copy the prompt — it
-*references* `SGOpenAICasualTranslateConfig.systemPrompt` and
-`.contextInstruction`, so the two cannot drift and a side-by-side isolates the
-model and window rather than comparing two prompts. Verify a model exists before
-wiring it: `GET /v1/models` on the account currently lists `gpt-5.6-luna`,
-`gpt-5.6-sol` and `gpt-5.6-terra`.
-
-The wider window is measurable. With the antecedent 14 messages back, the
-6-message provider loses it and answers `¿Está bueno?`; the 20-message one still
-sees it and answers `¿Está buena?`.
-
-The per-backend window lives in `sgSelectedBackendContextWindow()`
-(`Translate.swift`) — a new context-taking provider must be added there or it
-silently gets none.
-
-`SGOpenAICasualTranslate` is a **mechanical copy** of `SGOpenAITranslate` with
-symbols renamed, not a reimplementation, and the two output-cleaning helpers
-(`sgStripModelQuoting`, `sgParseOpenAIErrorMessage`) are exported from
-`SGOpenAITranslate` and imported rather than duplicated — so the pair cannot
-drift in how they strip model quoting or surface errors. Its prompt keeps the
-formatting sentence about @mentions, URLs and code spans: that is not padding,
-without it the model rewrites mentions and breaks messages rather than merely
-restyling them.
-
-The request body is intentionally just `model` + `messages`. Newer
-reasoning-capable models reject `temperature` and renamed `max_tokens`, so
-omitting both keeps the backend working across whatever model id is configured.
-That applies to the casual backend too — gpt-4o would accept `temperature`, but
-the prompt carries the register and a minimal body keeps the model constant
-swappable.
-HTTP failures carry OpenAI's own `error.message` through to the comparison
-screen, which is what makes a misconfigured model self-diagnosing.
-
-### The realtime backend, and why it is a separate module
-
-`gpt-realtime-2` is **not reachable over `/v1/chat/completions`** — the live API
-answers 404/400 — so it cannot be used by simply changing `model` in
-`SGOpenAITranslateCredentials`. `SGOpenAIRealtimeTranslate` talks to
-`wss://api.openai.com/v1/realtime` with `URLSessionWebSocketTask` instead. It
-reuses the same key: `SGOpenAITranslateCredentials.key` is the only secret, and
-the realtime module's own config (model, endpoint, prompt, limits) is committed
-in `SGOpenAIRealtimeTranslateConfig.swift` because it holds nothing secret.
-
-Protocol facts, all established against the live endpoint rather than the docs:
-
-- **`OpenAI-Beta: realtime=v1` is now rejected** ("The Realtime Beta API is no
-  longer supported"). `Authorization` is the only header.
-- **`session.update` must carry `session.type = "realtime"`**, or the server
-  answers `Missing required parameter: 'session.type'`.
-- Text arrives as `response.output_text.delta`, terminated by `response.done`.
-- **One response in flight per connection.** A second `response.create` before
-  `response.done` fails with `conversation_already_has_active_response`, so a
-  batch goes down one socket sequentially (~0.5s/message after a 1-3s connect).
-- **`conversation.item.delete` does not work here** (`item_delete_invalid_item_id`)
-  and desynchronises the read loop, so earlier turns cannot be pruned. Context
-  therefore grows ~20-25 input tokens per message for the life of the socket.
-  `maxMessagesPerConnection` (16) caps that; longer batches fan out over
-  parallel sockets, which is allowed and roughly halves wall-clock at 20 items.
-- **A bad key is not a failed upgrade.** The server completes the handshake and
-  then sends an `error` event with `invalid_api_key`, so it surfaces as
-  `.api(code, message)` — the `.handshake(Int)` case is a defensive fallback for
-  a genuinely refused upgrade, not the path a wrong key takes. OpenAI masks the
-  key in that message, so it is safe to show in the comparison screen.
-
-Because every user message shares one conversation, the prompt carries an
-explicit independence clause. Without it the model starts answering later
-messages in context instead of translating them — verified with a batch
-containing "What about the other one?", which translates literally rather than
-resolving the reference.
-
-**Verifying this module without the app.** The whole realtime path is plain
-Foundation + SwiftSignalKit, so it can be compiled for macOS and run against the
-live API in seconds, which is far faster than a 6-minute app build plus manual
-UI steps:
-
-```sh
-mkdir -p /tmp/h/src && cp submodules/SSignalKit/SwiftSignalKit/Source/*.swift /tmp/h/src/
-for f in Swiftgram/SGOpenAITranslate/Sources/*.swift Swiftgram/SGOpenAIRealtimeTranslate/Sources/*.swift; do
-  sed -e '/^import SwiftSignalKit$/d' -e '/^import SGOpenAITranslate$/d' \
-      -e 's/SwiftSignalKit\.Timer/H.Timer/g' "$f" > /tmp/h/src/"$(basename $f)"
-done
-# add /tmp/h/src/main.swift calling openAIRealtimeTranslateBatch(...)
-xcrun swiftc -O -module-name H -o /tmp/h/h /tmp/h/src/*.swift && /tmp/h/h
-rm -rf /tmp/h   # the copies contain the real API key — delete them
-```
-
-**The `gpt-realtime-*` models do not work here** (verified 2026-08-18).
-`gpt-realtime-2` returns 404 *"This is not a chat model"* from
-`v1/chat/completions` and 400 *"model not found"* from `v1/responses`, even
-though its model page lists both endpoints and the account has access. Those
-models are reachable only over the realtime protocol (WebSocket/WebRTC/SIP),
-which this backend does not speak, and `gpt-realtime-translate` is
-audio-in/audio-out only so cannot translate text at all. Using one would mean
-writing a realtime WebSocket transport — that is open follow-up work, not a
-config change. The shipped default is `gpt-5.1` (1.09s on a test phrase;
-`gpt-4.1-mini` matched it at 1.10s for less money, `gpt-5-mini` was 2.44s).
-
-Azure and OpenAI credentials are baked in at build time via
-`Swiftgram/SGAzureTranslate/Sources/SGAzureTranslateCredentials.swift` and
-`Swiftgram/SGOpenAITranslate/Sources/SGOpenAITranslateCredentials.swift`, both
-**gitignored** — copy each from the `.swift.template` beside it on a fresh
-checkout or those modules will not compile. An empty `key` disables the backend: the
-row is hidden from the picker and never selected, so a blank file still builds and
-runs.
-
-## Driving builds from an agent with no macOS shell
-
-`tools/sg-build-mcp/server.py` is a dependency-free MCP stdio server that runs
-shell commands on this Mac as detached background jobs with polling, for sessions
-whose own shell is a Linux container (e.g. Cowork running in the cloud). Register
-it in `~/Library/Application Support/Claude/claude_desktop_config.json`, then fully
-quit and reopen the app. See `tools/sg-build-mcp/README.md`; it grants arbitrary
-shell access, so remove the entry when done.
 
 ## Code Style Guidelines
 - **Naming**: PascalCase for types, camelCase for variables/methods
@@ -712,58 +441,384 @@ ChatListTotalUnreadState → EngineTotalReadCounters   PeerGroupId → EngineCha
 
 `EngineMedia.init(_:)` has a `preconditionFailure()` for any `Media` class outside its cases. Each TelegramCore media class has a case. An app-side pseudo-media class must conform to `EngineCustomMedia`, and wraps as `.custom`; today that is the three link-preview placeholders in `WallpaperPreviewMedia`. `build-system/Make/PostboxImportCheck.py` enforces this on every `Make.py build`/`test`: it fails on any in-scope class, struct, enum, protocol or extension whose inheritance list names `Media` (or `EngineRawMedia`) anywhere without also naming `EngineCustomMedia` (a grep for `: Media` misses `: EngineRawMedia` conformers).
 
-## Build environment gotchas (this Mac)
+## tgcalls Testbench
 
-Two things must be true or the build fails in ways that look unrelated to your
-change.
+This repo includes a tgcalls testbench (CLI tool, Go/Pion SFU, Docker build) layered on top of the iOS source. All testbench code, build instructions, and architecture docs live inside the tgcalls submodule:
 
-**1. A simulator runtime matching the SDK must exist.**
+- `submodules/TgVoipWebrtc/tgcalls/CLAUDE.md` — top-level testbench overview, build/run commands
+- `submodules/TgVoipWebrtc/tgcalls/tools/cli/CLAUDE.md` — CLI test tool architecture
+- `submodules/TgVoipWebrtc/tgcalls/tools/go_sfu/CLAUDE.md` — Go SFU internals
+- `submodules/TgVoipWebrtc/CLAUDE.md` — tgcalls library internals + macOS/Linux build patches
+- `submodules/TgVoipWebrtc/tgcalls/tgcalls/v2wasm/CLAUDE.md` — pump-boundary call core: `InstanceV2ReferenceImpl`'s control logic behind a C ABI, runnable natively or as a WASM module in the vendored WAMR interpreter. **Ships as call versions `18.0.0` (native core) and `19.0.0` (the same source as wasm embedded in the binary)** so a server-side A/B can measure the substrate alone; the client advertises both and the server reconciles. `customParameters.wasm_core_path` and the filesystem module loader are compiled out of the app (`TGCALLS_ALLOW_EXTERNAL_WASM_CORE`, CLI target only) — never add that define to the `TgVoipWebrtc` objc_library.
 
-Xcode 26.2 (SDK 26.2, build 23C53) is selected, but the only installed runtime
-is iOS 26.5 (23F77) — the matching 26.2 runtime was deleted and Apple no longer
-offers it for download (`-downloadPlatform iOS -buildVersion 26.2`/`23C53` both
-return "not available"). Without a mapping, asset-catalog compilation fails:
+Build the test binary from this directory with:
 
-    Media.xcassets: error: No simulator runtime version from ["23F77"]
-    available to use with iphonesimulator SDK version 23C53
+`./build-input/bazel-9.2.0-darwin-arm64 build //submodules/TgVoipWebrtc/tgcalls/tools/cli:tgcalls_cli`
 
-Fix, once per machine:
+## Limegram (this fork)
 
-    xcrun simctl runtime match set iphoneos26.2 23F77
+Everything above is upstream's guidance and applies unchanged. This section is what differs in
+the fork: `superlime/Telegram-iOS`, app name Limegram, bundle id `org.ccc38e857449d6e8.Limegram`,
+team `KH29VAV74D`, working branch `feature/azure-translator`.
 
-This lives on the machine, not in the repo, so a fresh Mac needs it again.
-Note the SDK name is `iphoneos26.2` — `iphonesimulator26.2` is rejected.
+### Building the fork
 
-**2. A clean build needs warnings-as-errors relaxed.**
+The target is `Telegram/Swiftgram` and the output is `bazel-bin/Telegram/Swiftgram.ipa` (bundle
+`Payload/Swiftgram.app`), not the `Telegram` names used above. Codesigning is directory-based:
+the `--gitCodesigningRepository` form above does not work here.
 
-Several upstream modules (Display, LegacyComponents, SiriIntents, ...) use API
-Apple deprecated in iOS 14/15 and compile with `-Werror` /
-`-warnings-as-errors`. They only pass because their objects are cached; force a
-real rebuild and they fail. Some cannot be fixed at all —
-`INSearchCallHistoryIntent` is deprecated "with no replacement".
+```sh
+python3 build-system/Make/Make.py --overrideXcodeVersion \
+ --cacheDir ~/telegram-bazel-cache \
+ build \
+ --configurationPath build-system/local-development-configuration.json \
+ --codesigningInformationPath build-system/fake-codesigning \
+ --buildNumber=1 --configuration=debug_sim_arm64
+```
 
-    bazel build Telegram/Swiftgram ... \
-      --@build_bazel_rules_swift//swift:copt=-no-warnings-as-errors \
-      --copt=-Wno-error=deprecated-declarations
+| Path | Profiles | Use |
+| --- | --- | --- |
+| `build-system/fake-codesigning` | 9 × App Store distribution | simulator builds, TestFlight |
+| `build-system/fake-codesigning-dev` | 9 × development (device-scoped) | direct install on a tethered device |
 
-**This has a sharp edge.** Disabling it to get past other people's warnings
-also silences warnings about your own code. A `cast from 'EnginePeer?' to
-unrelated type 'TelegramUser' always fails` warning got through exactly this
-way and shipped a whole dead UI section in build 10. After any build using
-these flags, check your own files explicitly:
+Neither the real profiles, `local-development-configuration.json`, the Limegram values in
+`appstore-configuration.json`, nor the three `*Credentials.swift` files are committed. A fresh
+checkout needs them copied from an existing build machine before anything builds.
 
-    grep "warning:" build.log | grep -E "<files you touched>"
+### Build environment (this Mac)
 
-and confirm new UI strings are actually in the binary rather than trusting a
-green build:
+- **Xcode 27.2** at `/Applications/Xcode.app`, selected with `xcode-select`. `versions.json` pins
+  27.1, which the App Store no longer offers, hence `--overrideXcodeVersion`. Xcode 27.0 is too
+  old: `submodules/Display` uses `UIView.reservedRegions` from the 27.1 SDK.
+- **Bazel 9.2.0** is downloaded by Make.py into `build-input/` and checked against the hash in
+  `versions.json`. It is not on `PATH`.
+- **After an Xcode update at the same path, Bazel keeps the old version** and fails with "Xcode
+  version … is not available on the host machine". Run
+  `build-input/bazel-9.2.0-darwin-arm64 clean --expunge` once.
+- **16 GB of RAM.** A cold `release_arm64` build has crashed Bazel with an out-of-memory error;
+  re-running resumes from the cache.
+- **Postbox is allowlisted per package** (`submodules/Postbox/BUILD`, `clients`).
+  `//Swiftgram/SGCallTranslation` is on that list for the fork; a new fork module that needs
+  Postbox has to be added too, or analysis fails with a visibility error.
+- Timings on this machine with a warm cache are not recorded yet for 13.2.1; a cold simulator
+  build took about 10 minutes.
 
-    unzip -q bazel-bin/Telegram/Swiftgram.ipa -d /tmp/x
-    strings /tmp/x/Payload/*.app/Frameworks/TelegramUIFramework.framework/TelegramUIFramework | grep "<a literal you added>"
+### Upstream (Swiftgram)
 
-Swift stores strings of 15 bytes or fewer inline, so short literals never show
-up in `strings` — pick a long one.
+This repo is a fork of Swiftgram. `origin` is the fork
+(`superlime/Telegram-iOS`); `upstream` points at
+`Swiftgram/Telegram-iOS` and is **read-only** - its push URL is set to the
+unresolvable `DISABLED_read_only_mirror`, so an accidental
+`git push upstream` fails instead of trying to write to someone else's repo.
 
-## Live call translation
+Check whether upstream has moved:
+
+```sh
+git fetch upstream && git log --oneline HEAD..upstream/master
+```
+
+Empty output means there is nothing new. As of 2026-11-30 the fork is rebased
+onto upstream `master` at `b460f1d894` (Swiftgram 13.2.1).
+
+**Upstream rewrites its history.** Swiftgram re-creates its own commits on each
+Telegram release, so the old base is never an ancestor of the new one and
+`git rebase upstream/master` replays Swiftgram's superseded commits and conflicts
+everywhere. Move local `master` to `upstream/master` and replay only the fork's
+commits: `git rebase --onto master <old base> feature/azure-translator`. The
+12.9.2 state is kept at the tag `pre-rebase-12.9.2-build19` (old base `cf8b23beaa`).
+
+Two things that will otherwise waste time:
+
+- **`remote.upstream.fetchRecurseSubmodules` is set to `false`.** Without it,
+  `git fetch upstream` recurses into submodules for branches like `l10n`,
+  which pin submodule commits this fork's submodule remotes do not carry. That
+  produced several minutes of `Could not access submodule` and
+  `upload-pack: not our ref` errors. With it off the fetch takes under a
+  second. This is scoped to `upstream`; `origin` is unaffected.
+- **Never merge `upstream/l10n`.** It is the Crowdin translation branch, a
+  permanently parallel line ~30k commits diverged from master, not a feature
+  branch. `upstream/swiftui` is likewise dormant (last commit October 2024;
+  it is where `SGSwiftUI` came from, already merged).
+
+### Device builds and TestFlight
+
+**Direct install on a tethered device.** Distribution profiles cannot be
+side-loaded (`get-task-allow=false`, no provisioned devices), so device builds
+need the development set in `build-system/fake-codesigning-dev`. Regenerate it
+with:
+
+```sh
+~/.sg-asc-venv/bin/python tools/limegram-dev-profiles.py            # auto-detect tethered device
+~/.sg-asc-venv/bin/python tools/limegram-dev-profiles.py --udid <udid> --name 'My iPhone'
+~/.sg-asc-venv/bin/python tools/limegram-dev-profiles.py --list     # read-only account dump
+```
+
+It registers the device in App Store Connect, creates an `IOS_APP_DEVELOPMENT`
+profile per Limegram bundle id, and writes them under the filenames Make.py
+expects. The `~/.sg-asc-venv` virtualenv holds its `pyjwt`/`cryptography`/
+`requests` deps (the system python3 has none of them). Modern A12+ UDIDs are
+`8hex-16hex` — **keep the hyphen**, App Store Connect rejects a stripped one.
+
+Then build and install:
+
+```sh
+python3 build-system/Make/Make.py --overrideXcodeVersion --cacheDir ~/telegram-bazel-cache \
+ build --configurationPath build-system/local-development-configuration.json \
+ --codesigningInformationPath build-system/fake-codesigning-dev \
+ --buildNumber=1 --configuration=debug_arm64
+xcrun devicectl device install app --device <udid> bazel-bin/Telegram/Swiftgram.ipa
+```
+
+**TestFlight.** Use the App Store profiles and the appstore configuration:
+
+```sh
+python3 build-system/Make/Make.py --overrideXcodeVersion --cacheDir ~/telegram-bazel-cache \
+ build --configurationPath build-system/appstore-configuration.json \
+ --codesigningInformationPath build-system/fake-codesigning \
+ --buildNumber=<unique> --configuration=release_arm64
+xcrun altool --validate-app -f bazel-bin/Telegram/Swiftgram.ipa -t ios \
+ --apiKey 343KK3A33G --apiIssuer 0a5f93a2-0d79-41d3-9904-aee08a76ed32
+xcrun altool --upload-app   -f bazel-bin/Telegram/Swiftgram.ipa -t ios \
+ --apiKey 343KK3A33G --apiIssuer 0a5f93a2-0d79-41d3-9904-aee08a76ed32
+```
+
+altool reads the key from `~/.appstoreconnect/private_keys/AuthKey_343KK3A33G.p8`
+(copy of `build-system/AuthKey_343KK3A33G.p8`). **Bump `--buildNumber` every
+upload** — Apple rejects a duplicate `CFBundleVersion` within a version. Always
+`--validate-app` first; it catches the same errors as the upload without burning
+a build number. Processing to `VALID` takes 5-15 min; the internal beta group
+"Limegram Internal" has `hasAccessToAllBuilds=true`, so a processed build needs no
+further wiring (and explicitly POSTing to that group's `relationships/builds`
+returns a harmless 422 — builds attach on their own).
+
+Note `build-system/register_app.py` carries a stale `TEAM_ID` (`C67CF9S4VU`) and a
+`PRIVATE_KEY_PATH` pointing outside this checkout. The live team is `KH29VAV74D`.
+
+#### Entitlements must be a subset of what the profile grants
+
+`ProcessEntitlementsFiles` fails the build when the generated entitlements name a
+key the provisioning profile lacks — but **simulator builds skip that check
+entirely**, so an entitlement mistake stays invisible until the first
+`debug_arm64`/`release_arm64` build. When adding a capability, gate it on the
+bundle id in `Telegram/BUILD` the way `unrestricted_voip_fragment` and
+`carplay_fragment` do, rather than emitting it unconditionally; Apple grants
+things like CarPlay Messaging per-app-id and forks do not inherit them.
+
+`MinimumOSVersion` is 15.0, as upstream sets it. Xcode 27's libc++ rejects
+anything lower, so the fork no longer reverts it to 13.0.
+
+#### Notification filtering entitlement (bare "You have a new message" pushes)
+
+Telegram sends every push with a generic outer alert (`PUSH_ENCRYPTED_MESSAGE`). The
+notification service extension suppresses housekeeping pushes (read elsewhere, deleted,
+muted, already displayed) by returning empty content, which iOS honours only when the
+extension is signed with `com.apple.developer.usernotifications.filtering`. Limegram's
+profiles lack it, so without a workaround each of those pushes shows up as a senderless
+"You have a new message".
+
+Make.py reads the NotificationService profile and writes
+`telegram_notification_filtering_entitled` to `variables.bzl`; when it is False,
+`NotificationService.swift` posts a passive placeholder (thread `empty-notification`) and
+deletes it, and shows a plain "is calling you" notification when the CallKit report fails
+(that API needs the same entitlement). Do not use the Debug toggle "[OLD] Fix empty
+notifications" for this: it also disables CallKit.
+
+To drop the workaround: request the entitlement from Apple as Account Holder
+(https://developer.apple.com/contact/request/notification-service), enable it on the
+`org.ccc38e857449d6e8.Limegram.NotificationService` App ID, and regenerate the
+NotificationService profile in both `fake-codesigning` and `fake-codesigning-dev`. No BUILD
+change is needed; the next Make.py run prints `NSE notification filtering entitlement: True`.
+
+### Translation backends
+
+Message translation routes through a user-selectable service, chosen in Swiftgram
+Settings ▸ Translation ▸ Service and stored as
+`SGSimpleSettings.TranslationBackend`:
+
+| Case | Implementation |
+| --- | --- |
+| `default` | Telegram's own translation API |
+| `gtranslate` | `Swiftgram/SGGTranslate` — scrapes `translate.google.com/m`, one request per line |
+| `system` | iOS 18+ `Translation` framework (`TranslateScreen.swift`) |
+| `azure` | `Swiftgram/SGAzureTranslate` — Azure AI Translator REST v3.0, native array batching |
+| `openai` | `Swiftgram/SGOpenAITranslate` — OpenAI chat completions behind a translation prompt, one request per message |
+| `openaiRealtime` | `Swiftgram/SGOpenAIRealtimeTranslate` — `gpt-realtime-2` over the realtime WebSocket, batches sequentially down one socket |
+| `openaiCasual` | `Swiftgram/SGOpenAICasualTranslate` — `gpt-4o` over chat completions, casual register, 6-message context window |
+| `openaiLuna` | `Swiftgram/SGOpenAILunaTranslate` — `gpt-5.6-luna`, the same provider and prompt as `openaiCasual` with a 20-message window |
+
+The selection is applied in `Swiftgram/SGTranslate/Sources/LimegramTranslate.swift`
+(compiled into TelegramCore), in `lgWrappedTranslateSingle` /
+`lgWrappedTranslateMultiple` and `sgTranslateViaText`. Since 13.x Swiftgram keeps
+its own dispatch (default / gtranslate / system) in `SGTranslate.swift` next to
+it; Limegram's backends run first and fall through to it:
+
+- `sgWrappedTranslateSingle` / `sgWrappedTranslateMultiple` are defined in
+  `LimegramTranslate.swift` and call Swiftgram's originals, renamed
+  `sgSwiftgramWrappedTranslate*` in `SGTranslate.swift` (the only rename there).
+- `sgTranslateRawText` and Swiftgram's `_internal_translateMessagesViaText` hand
+  over to Limegram's versions when `lgIsLimegramTranslationBackendSelected()`.
+  Limegram's `_internal_translateMessagesViaText` is an overload with different
+  labels (`enableLocalIfPossible:generateEntitiesFunction:`) and is the one that
+  gathers conversation context.
+- The exhaustive `switch`es over `TranslationBackend` in `ChatController.swift`,
+  `ChatControllerLoadDisplayNode.swift` and `SGTranslate.swift` carry a
+  `default:` arm for Limegram's cases.
+
+To add a backend: add the enum case, add a branch in those three functions, add
+a `Settings.Translation.Backend.<case>` string, and add the module to
+`submodules/TelegramCore/BUILD`'s `sgdeps`. Also
+add it to `SGTranslationCompareModel` and to the skip-when-unconfigured checks in
+`SGSettingsController`, or the new service is invisible in both the picker and
+the comparison screen.
+
+Two things to know when debugging a backend:
+
+- **Failures fall back silently to GTranslate.** A bad credential produces
+  plausible translations from the wrong service rather than an error. To confirm
+  which service answered, translate the same text under two settings and compare
+  wording.
+- The chat UI takes the client-side text path for every backend other than
+  `.default` (`translateMessageIds` in `ChatTranslation.swift`), so a new backend
+  needs no extra wiring there. `translationBackendUsesLocalText` in
+  `SGSimpleSettings` did this job before 13.x and is no longer consulted.
+
+#### The OpenAI backend is a prompt, not a translation API
+
+Two consequences worth knowing before changing it:
+
+- **One request per message, deliberately.** Asking the model for a batch in a
+  single call means trusting it to return exactly N items in order; one malformed
+  reply would scramble a whole chat. Translating a 40-message chat is 40 calls.
+- **Replies are post-processed.** Models wrap output in quotes despite being told
+  not to, so a single pair of wrapping quotes is stripped — unless the original
+  message was itself quoted.
+
+There are **two** chat-completions backends, `openai` (gpt-5.1) and
+`openaiCasual` (gpt-4o). They are the same code with a different model and
+prompt: `openai` is told to preserve the original and not editorialise, while
+`openaiCasual` is told to write what a native speaker would actually say —
+regional idiom, contractions, relaxed register — favouring that over literal
+accuracy. Measured side by side, `T'inquiète pas, c'est pas grave` versus
+`Pas de souci, ce n'est pas grave`. Neither is strictly better; that is why both
+are selectable and why the comparison screen shows them together.
+
+`SGOpenAILunaTranslate` is in turn a mechanical copy of the casual provider,
+differing in exactly two values: `model` (`gpt-5.6-luna`) and
+`contextMessageCount` (20 against 6). It does not copy the prompt — it
+*references* `SGOpenAICasualTranslateConfig.systemPrompt` and
+`.contextInstruction`, so the two cannot drift and a side-by-side isolates the
+model and window rather than comparing two prompts. Verify a model exists before
+wiring it: `GET /v1/models` on the account currently lists `gpt-5.6-luna`,
+`gpt-5.6-sol` and `gpt-5.6-terra`.
+
+The wider window is measurable. With the antecedent 14 messages back, the
+6-message provider loses it and answers `¿Está bueno?`; the 20-message one still
+sees it and answers `¿Está buena?`.
+
+The per-backend window lives in `sgSelectedBackendContextWindow()`
+(`LimegramTranslate.swift`) — a new context-taking provider must be added there or it
+silently gets none.
+
+`SGOpenAICasualTranslate` is a **mechanical copy** of `SGOpenAITranslate` with
+symbols renamed, not a reimplementation, and the two output-cleaning helpers
+(`sgStripModelQuoting`, `sgParseOpenAIErrorMessage`) are exported from
+`SGOpenAITranslate` and imported rather than duplicated — so the pair cannot
+drift in how they strip model quoting or surface errors. Its prompt keeps the
+formatting sentence about @mentions, URLs and code spans: that is not padding,
+without it the model rewrites mentions and breaks messages rather than merely
+restyling them.
+
+The request body is intentionally just `model` + `messages`. Newer
+reasoning-capable models reject `temperature` and renamed `max_tokens`, so
+omitting both keeps the backend working across whatever model id is configured.
+That applies to the casual backend too — gpt-4o would accept `temperature`, but
+the prompt carries the register and a minimal body keeps the model constant
+swappable.
+HTTP failures carry OpenAI's own `error.message` through to the comparison
+screen, which is what makes a misconfigured model self-diagnosing.
+
+#### The realtime backend, and why it is a separate module
+
+`gpt-realtime-2` is **not reachable over `/v1/chat/completions`** — the live API
+answers 404/400 — so it cannot be used by simply changing `model` in
+`SGOpenAITranslateCredentials`. `SGOpenAIRealtimeTranslate` talks to
+`wss://api.openai.com/v1/realtime` with `URLSessionWebSocketTask` instead. It
+reuses the same key: `SGOpenAITranslateCredentials.key` is the only secret, and
+the realtime module's own config (model, endpoint, prompt, limits) is committed
+in `SGOpenAIRealtimeTranslateConfig.swift` because it holds nothing secret.
+
+Protocol facts, all established against the live endpoint rather than the docs:
+
+- **`OpenAI-Beta: realtime=v1` is now rejected** ("The Realtime Beta API is no
+  longer supported"). `Authorization` is the only header.
+- **`session.update` must carry `session.type = "realtime"`**, or the server
+  answers `Missing required parameter: 'session.type'`.
+- Text arrives as `response.output_text.delta`, terminated by `response.done`.
+- **One response in flight per connection.** A second `response.create` before
+  `response.done` fails with `conversation_already_has_active_response`, so a
+  batch goes down one socket sequentially (~0.5s/message after a 1-3s connect).
+- **`conversation.item.delete` does not work here** (`item_delete_invalid_item_id`)
+  and desynchronises the read loop, so earlier turns cannot be pruned. Context
+  therefore grows ~20-25 input tokens per message for the life of the socket.
+  `maxMessagesPerConnection` (16) caps that; longer batches fan out over
+  parallel sockets, which is allowed and roughly halves wall-clock at 20 items.
+- **A bad key is not a failed upgrade.** The server completes the handshake and
+  then sends an `error` event with `invalid_api_key`, so it surfaces as
+  `.api(code, message)` — the `.handshake(Int)` case is a defensive fallback for
+  a genuinely refused upgrade, not the path a wrong key takes. OpenAI masks the
+  key in that message, so it is safe to show in the comparison screen.
+
+Because every user message shares one conversation, the prompt carries an
+explicit independence clause. Without it the model starts answering later
+messages in context instead of translating them — verified with a batch
+containing "What about the other one?", which translates literally rather than
+resolving the reference.
+
+**Verifying this module without the app.** The whole realtime path is plain
+Foundation + SwiftSignalKit, so it can be compiled for macOS and run against the
+live API in seconds, which is far faster than a 6-minute app build plus manual
+UI steps:
+
+```sh
+mkdir -p /tmp/h/src && cp submodules/SSignalKit/SwiftSignalKit/Source/*.swift /tmp/h/src/
+for f in Swiftgram/SGOpenAITranslate/Sources/*.swift Swiftgram/SGOpenAIRealtimeTranslate/Sources/*.swift; do
+  sed -e '/^import SwiftSignalKit$/d' -e '/^import SGOpenAITranslate$/d' \
+      -e 's/SwiftSignalKit\.Timer/H.Timer/g' "$f" > /tmp/h/src/"$(basename $f)"
+done
+# add /tmp/h/src/main.swift calling openAIRealtimeTranslateBatch(...)
+xcrun swiftc -O -module-name H -o /tmp/h/h /tmp/h/src/*.swift && /tmp/h/h
+rm -rf /tmp/h   # the copies contain the real API key — delete them
+```
+
+**The `gpt-realtime-*` models do not work here** (verified 2026-08-18).
+`gpt-realtime-2` returns 404 *"This is not a chat model"* from
+`v1/chat/completions` and 400 *"model not found"* from `v1/responses`, even
+though its model page lists both endpoints and the account has access. Those
+models are reachable only over the realtime protocol (WebSocket/WebRTC/SIP),
+which this backend does not speak, and `gpt-realtime-translate` is
+audio-in/audio-out only so cannot translate text at all. Using one would mean
+writing a realtime WebSocket transport — that is open follow-up work, not a
+config change. The shipped default is `gpt-5.1` (1.09s on a test phrase;
+`gpt-4.1-mini` matched it at 1.10s for less money, `gpt-5-mini` was 2.44s).
+
+Azure and OpenAI credentials are baked in at build time via
+`Swiftgram/SGAzureTranslate/Sources/SGAzureTranslateCredentials.swift` and
+`Swiftgram/SGOpenAITranslate/Sources/SGOpenAITranslateCredentials.swift`, both
+**gitignored** — copy each from the `.swift.template` beside it on a fresh
+checkout or those modules will not compile. An empty `key` disables the backend: the
+row is hidden from the picker and never selected, so a blank file still builds and
+runs.
+
+### Driving builds from an agent with no macOS shell
+
+`tools/sg-build-mcp/server.py` is a dependency-free MCP stdio server that runs
+shell commands on this Mac as detached background jobs with polling, for sessions
+whose own shell is a Linux container (e.g. Cowork running in the cloud). Register
+it in `~/Library/Application Support/Claude/claude_desktop_config.json`, then fully
+quit and reopen the app. See `tools/sg-build-mcp/README.md`; it grants arbitrary
+shell access, so remove the entry when done.
+
+### Live call translation
 
 Speaking on a call is transcribed, translated, sent to the chat as one message
 per utterance, and burned into the outgoing video as subtitles the *remote*
@@ -835,7 +890,7 @@ Things that will bite you:
   `afconvert -f WAVE -d LEI16@16000 -c 1`. Shorten `idleTimeout` in the copy to
   see reconnects in seconds. Delete the copies — they contain the API key.
 
-### The vendored VideoCameraCapturer
+#### The vendored VideoCameraCapturer
 
 `submodules/TgVoipWebrtc/Sources/VideoCameraCapturer.mm` is a **copy** of the
 tgcalls file, which is excluded from the glob in `submodules/TgVoipWebrtc/BUILD`.
@@ -855,7 +910,7 @@ directory with `patch -p1`, put the banners back, and update the commit SHA in
 them. The patches exclude the banners. `platform/darwin` is on the include path,
 so the copies' quoted includes resolve unchanged.
 
-## Cooler video calls
+### Cooler video calls
 
 Swiftgram Settings ▸ Video Call Heat caps the outgoing camera video to keep a
 phone cool on long calls. It exists for a tester whose phone overheats in a hot
@@ -899,17 +954,3 @@ Things to know:
 - **Testing needs a device.** The simulator camera is a synthetic buffer.
   Xcode ▸ Devices and Simulators ▸ Device Conditions ▸ Thermal State forces
   Serious or Critical on a tethered phone.
-
-## tgcalls Testbench
-
-This repo includes a tgcalls testbench (CLI tool, Go/Pion SFU, Docker build) layered on top of the iOS source. All testbench code, build instructions, and architecture docs live inside the tgcalls submodule:
-
-- `submodules/TgVoipWebrtc/tgcalls/CLAUDE.md` — top-level testbench overview, build/run commands
-- `submodules/TgVoipWebrtc/tgcalls/tools/cli/CLAUDE.md` — CLI test tool architecture
-- `submodules/TgVoipWebrtc/tgcalls/tools/go_sfu/CLAUDE.md` — Go SFU internals
-- `submodules/TgVoipWebrtc/CLAUDE.md` — tgcalls library internals + macOS/Linux build patches
-- `submodules/TgVoipWebrtc/tgcalls/tgcalls/v2wasm/CLAUDE.md` — pump-boundary call core: `InstanceV2ReferenceImpl`'s control logic behind a C ABI, runnable natively or as a WASM module in the vendored WAMR interpreter. **Ships as call versions `18.0.0` (native core) and `19.0.0` (the same source as wasm embedded in the binary)** so a server-side A/B can measure the substrate alone; the client advertises both and the server reconciles. `customParameters.wasm_core_path` and the filesystem module loader are compiled out of the app (`TGCALLS_ALLOW_EXTERNAL_WASM_CORE`, CLI target only) — never add that define to the `TgVoipWebrtc` objc_library.
-
-Build the test binary from this directory with:
-
-`./build-input/bazel-9.2.0-darwin-arm64 build //submodules/TgVoipWebrtc/tgcalls/tools/cli:tgcalls_cli`
